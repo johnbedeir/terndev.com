@@ -30,9 +30,31 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Configure SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.CPANEL_SSH_KEY }}
+        env:
+          CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          CPANEL_SSH_PASSPHRASE: ${{ secrets.CPANEL_SSH_PASSPHRASE }}
+        run: |
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=${SSH_AUTH_SOCK}" >> "${GITHUB_ENV}"
+          echo "SSH_AGENT_PID=${SSH_AGENT_PID}" >> "${GITHUB_ENV}"
+
+          key_file=$(mktemp)
+          askpass_file=$(mktemp)
+          trap 'rm -f "${key_file}" "${askpass_file}"' EXIT
+
+          printf '%s\n' "${CPANEL_SSH_KEY}" > "${key_file}"
+          chmod 600 "${key_file}"
+
+          cat > "${askpass_file}" <<'EOF'
+          #!/bin/sh
+          printf '%s' "${CPANEL_SSH_PASSPHRASE}"
+          EOF
+          chmod 700 "${askpass_file}"
+
+          export SSH_ASKPASS="${askpass_file}"
+          export SSH_ASKPASS_REQUIRE=force
+          export DISPLAY=:0
+          ssh-add "${key_file}"
 
       - name: Trust cPanel host
         env:
