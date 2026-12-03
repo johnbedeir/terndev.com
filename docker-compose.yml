@@ -1,0 +1,6 @@
+services:
+  front-end:
+    build: .
+    ports:
+      - "8051:80"
+    restart: unless-stopped
