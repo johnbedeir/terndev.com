@@ -1,0 +1,165 @@
+name: Deploy TernDev to cPanel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: Version increment after deployment
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - none
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: deploy-terndev-cpanel
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.CPANEL_SSH_KEY }}
+
+      - name: Trust cPanel host
+        env:
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p "${CPANEL_SSH_PORT:-22}" "${CPANEL_SSH_HOST}" >> ~/.ssh/known_hosts
+
+      - name: Pull latest changes on TernDev cPanel
+        env:
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+          CPANEL_SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          REPO_ROOT: ${{ secrets.REPO_ROOT }}
+        run: |
+          ssh -p "${CPANEL_SSH_PORT:-22}" \
+            "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" \
+            "cd '${REPO_ROOT}' && git pull --ff-only origin main"
+
+      - name: Check out repository and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release type
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_RELEASE_TYPE: ${{ inputs.release_type }}
+        run: |
+          release_type=""
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            release_type="${MANUAL_RELEASE_TYPE}"
+          else
+            pr_number=$(gh api \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq '.[0].number // empty')
+
+            if [[ -n "${pr_number}" ]]; then
+              mapfile -t release_labels < <(gh api \
+                "/repos/${GITHUB_REPOSITORY}/issues/${pr_number}/labels" \
+                --jq '.[].name | select(startswith("release:"))')
+
+              if (( ${#release_labels[@]} > 1 )); then
+                echo "PR #${pr_number} has multiple release labels: ${release_labels[*]}" >&2
+                exit 1
+              fi
+
+              if (( ${#release_labels[@]} == 1 )); then
+                release_type="${release_labels[0]#release:}"
+              fi
+            fi
+
+            if [[ -z "${release_type}" ]]; then
+              commit_message=$(git log -1 --pretty=%B)
+              for candidate in major minor patch none; do
+                if grep -Eiq "\\[${candidate}\\]" <<< "${commit_message}"; then
+                  if [[ -n "${release_type}" ]]; then
+                    echo "Commit message contains multiple release markers." >&2
+                    exit 1
+                  fi
+                  release_type="${candidate}"
+                fi
+              done
+            fi
+
+            release_type="${release_type:-patch}"
+          fi
+
+          case "${release_type}" in
+            patch|minor|major|none) ;;
+            *)
+              echo "Unsupported release type: ${release_type}" >&2
+              echo "Use one of: release:patch, release:minor, release:major, release:none" >&2
+              exit 1
+              ;;
+          esac
+
+          echo "type=${release_type}" >> "${GITHUB_OUTPUT}"
+          echo "Release type: ${release_type}"
+
+      - name: Create tag and GitHub release
+        if: steps.release.outputs.type != 'none'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TYPE: ${{ steps.release.outputs.type }}
+        run: |
+          latest_tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -n 1)
+          latest_tag="${latest_tag:-v0.0.0}"
+
+          if [[ ! "${latest_tag}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Latest tag is not valid semantic versioning: ${latest_tag}" >&2
+            exit 1
+          fi
+
+          major="${BASH_REMATCH[1]}"
+          minor="${BASH_REMATCH[2]}"
+          patch="${BASH_REMATCH[3]}"
+
+          case "${RELEASE_TYPE}" in
+            major)
+              ((major += 1)); minor=0; patch=0
+              ;;
+            minor)
+              ((minor += 1)); patch=0
+              ;;
+            patch)
+              ((patch += 1))
+              ;;
+          esac
+
+          next_tag="v${major}.${minor}.${patch}"
+
+          if git rev-parse "refs/tags/${next_tag}" >/dev/null 2>&1; then
+            echo "Tag already exists: ${next_tag}" >&2
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag --annotate "${next_tag}" --message "Release ${next_tag}"
+          git push origin "${next_tag}"
+
+          gh release create "${next_tag}" \
+            --verify-tag \
+            --generate-notes \
+            --title "${next_tag}"
