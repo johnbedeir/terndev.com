@@ -24,10 +24,10 @@ The production site uses the Spaceship cPanel account for `terndev.com`:
 
 | Setting | Value |
 | --- | --- |
-| SSH host | `server60.shared.spaceship.host` |
-| SSH port | `21098` |
-| SSH user | The cPanel account username (`apjzdjabzl`) |
-| Public document root | `/home/<cpanel-user>/public_html` |
+| SSH host | Get the hostname from cPanel **SSH Access → Connect** |
+| SSH port | Get the port from cPanel **SSH Access → Connect** |
+| SSH user | Your cPanel account username, shown in cPanel **General Information** |
+| Public document root | The path shown in cPanel **Domains** for `terndev.com` |
 
 The public document root was set in cPanel under **Domains** for `terndev.com`. The repository is checked out in the directory stored in `REPO_ROOT`; that directory must be the same directory served by the domain (normally `public_html`).
 
@@ -35,8 +35,8 @@ To test the connection from a local machine, use the private key created for thi
 
 ```bash
 chmod 600 ~/.ssh/terndev_cpanel
-ssh -i ~/.ssh/terndev_cpanel -p 21098 \
-  apjzdjabzl@server60.shared.spaceship.host
+ssh -i ~/.ssh/terndev_cpanel -p <ssh-port> \
+  <cpanel-user>@<ssh-host>
 ```
 
 If the key is passphrase-protected, SSH asks for the passphrase that was entered when the key was created. The cPanel account password is not the private-key passphrase.
@@ -56,10 +56,10 @@ Add these **repository secrets** in GitHub under **Settings → Secrets and vari
 | --- | --- |
 | `CPANEL_SSH_KEY` | Complete contents of the private SSH key, including `BEGIN`/`END` lines |
 | `CPANEL_SSH_PASSPHRASE` | Passphrase used when the private key was created; leave empty only for an unencrypted key |
-| `CPANEL_SSH_HOST` | `server60.shared.spaceship.host` |
-| `CPANEL_SSH_PORT` | `21098` |
-| `CPANEL_SSH_USER` | cPanel username (`apjzdjabzl`) |
-| `REPO_ROOT` | Absolute path to the checked-out site, for example `/home/apjzdjabzl/public_html` |
+| `CPANEL_SSH_HOST` | Hostname shown in cPanel **SSH Access → Connect** |
+| `CPANEL_SSH_PORT` | Port shown in cPanel **SSH Access → Connect** |
+| `CPANEL_SSH_USER` | Username shown in cPanel **General Information** |
+| `REPO_ROOT` | Absolute path shown for `terndev.com` in cPanel **Domains** |
 
 The cPanel server must already have the repository cloned at `REPO_ROOT`, with the deployment key registered in cPanel and GitHub configured as the repository remote. The deploy key needs read access to pull the repository; it does not need write access.
 
